@@ -77,7 +77,7 @@ class AisModule : Module("AIS") {
                     vessels = table.values.map { it.copy() }.sortedByDescending { it.last }
                 }
             }
-            val slicer = BitSlicer(5.0, hdlc, true)
+            val slicer = PhaseSlicer(5, true) { hdlc.bit(it) }
             return Receiver(Demod.DATA, 1_200_000, offset) { a, n -> for (i in 0 until n) slicer.push(a[i]) }
         }
         rxs = listOf(chan(+25_000.0), chan(-25_000.0)) // 161.975 and 162.025 relative to the 162.000 centre

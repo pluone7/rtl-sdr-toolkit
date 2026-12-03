@@ -95,3 +95,32 @@ class Afsk1200 {
         return ((m - s) / (m + s + 1e-9)).toFloat()
     }
 }
+
+/**
+ * Bit slicer for an integer number of samples per bit: tracks the sampling phase with the widest eye
+ * (largest smoothed magnitude), then decides each bit from a 3-sample average. More robust in noise than
+ * transition-locked clocks. With [nrzi] the output is NRZI-decoded (no change = 1), otherwise raw levels.
+ */
+class PhaseSlicer(private val spb: Int, private val nrzi: Boolean, private val emit: (Int) -> Unit) {
+    private val buf = FloatArray(spb)
+    private val eye = FloatArray(spb)
+    private var k = 0
+    private var mean = 0f
+    private var prev = 1
+
+    fun push(x: Float) {
+        mean += 0.002f * (x - mean)
+        buf[k++] = x - mean
+        if (k < spb) return
+        k = 0
+        var best = 0; var bestE = -1f
+        var bestSm = 0f
+        for (i in 0 until spb) {
+            val sm = (buf[(i + spb - 1) % spb] + buf[i] + buf[(i + 1) % spb]) / 3f
+            eye[i] = 0.98f * eye[i] + 0.02f * Math.abs(sm)
+            if (eye[i] > bestE) { bestE = eye[i]; best = i; bestSm = sm }
+        }
+        val sym = if (bestSm > 0) 1 else 0
+        if (nrzi) { emit(if (sym == prev) 1 else 0); prev = sym } else emit(sym)
+    }
+}

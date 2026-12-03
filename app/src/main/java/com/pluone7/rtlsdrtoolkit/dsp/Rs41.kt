@@ -28,18 +28,10 @@ class Rs41Decoder(private val onFix: (SondeFix) -> Unit) {
     private var nbits = 0
     private var want = 320
 
-    // clock recovery at 10 samples per bit (48 kHz / 4800)
-    private var c = 0.0
-    private var lastSym = 0
-    private var mean = 0.0
+    // 48 kHz / 4800 baud = 10 samples per bit
+    private val slicer = PhaseSlicer(10, false) { bit(it) }
 
-    fun push(x: Float) {
-        mean += 0.002 * (x - mean)
-        val sym = if (x - mean > 0) 1 else 0
-        c += 1.0
-        if (sym != lastSym) { lastSym = sym; c += (5.0 - c) * 0.25 }
-        if (c >= 10.0) { c -= 10.0; bit(sym) }
-    }
+    fun push(x: Float) = slicer.push(x)
 
     private fun bit(b: Int) {
         if (!collecting) {
