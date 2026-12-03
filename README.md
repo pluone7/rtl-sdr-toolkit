@@ -12,16 +12,15 @@ Android app for the RTL-SDR Blog V3 (USB OTG). GPL-2.0-or-later (links librtlsdr
 | APRS | 1200-baud AFSK / AX.25 packets, position parsing (incl. Mic-E) | chain checked in simulation |
 | AIS | Ship positions and names, both AIS channels | chain checked in simulation |
 | Weather sat | NOAA APT image (137 MHz) | compiles, untested |
-| Radiosonde | Vaisala RS41 tracking (400-406 MHz) | built from community spec, untested |
-| GSM | Carrier survey: ARFCN list, FCCH-confirmed broadcast carriers, alerts, GPS coverage map + KML, cell log | compiles, untested |
+| Radiosonde | Vaisala RS41 tracking (400-406 MHz) with self-calibrating Reed-Solomon repair | built from community spec, RS codec tested in simulation, untested on a real sonde |
+| GSM | Carrier survey (ARFCN, FCCH-confirmed carriers, alerts, coverage map + KML) plus cell identity decode (BSIC, MCC, MNC, LAC, Cell ID) from the public broadcast channel | compiles; identity decoder validated only in a Python simulation (18/18), untested on air |
 | Logger | Power over time, H-line integration, meteor/solar event count, GPS heatmap, KML, citizen-science CSV | compiles, untested |
 | Direction | Compass-tagged signal strength, polar plot, strongest bearing | compiles, untested |
 | ISM 433 | OOK pulse analyser for your own sensors | compiles, untested |
 
 ## Not implemented (and why)
-- GSM cell identity (MCC/MNC/LAC/Cell ID): needs full GMSK burst decoding; call and SMS content is out of scope by design.
+- GSM call and SMS content: out of scope by design (encrypted, private).
 - DMR / D-STAR voice: requires the proprietary AMBE vocoder.
 - Amateur satellite telemetry: protocols vary per satellite; APRS from the ISS works in the APRS tab at 145.825 MHz.
 - DAB/TV decoding: the Scanner finds and labels channels only.
 - Meteor-M LRPT images (digital QPSK), RS92 / M10 / DFM radiosondes.
-- Reed-Solomon error correction for radiosonde frames.

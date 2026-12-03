@@ -21,6 +21,7 @@ class SondeModule : Module("Radiosonde") {
     private var freq by mutableStateOf("403.000")
     private var track by mutableStateOf(emptyList<SondeFix>())
     private var syncs by mutableIntStateOf(0)
+    private var rsInfo by mutableStateOf("")
     private var level by mutableFloatStateOf(-100f)
     @Volatile private var rx: Receiver? = null
     private var dec: Rs41Decoder? = null
@@ -37,7 +38,7 @@ class SondeModule : Module("Radiosonde") {
     override fun onSelected(host: HostApi) { hostRef = host; tune(); host.postStatus("Radiosonde: find the sonde frequency with the Scanner on 400-406 MHz (peaks 10 kHz wide), then tune here.") }
     override fun onStart(host: HostApi) { hostRef = host; tune() }
     override fun onStop() { rx = null }
-    override fun onIq(buf: ByteArray, len: Int) { rx?.let { it.process(buf, len); level = it.rfDb.toFloat(); syncs = dec?.syncs ?: 0 } }
+    override fun onIq(buf: ByteArray, len: Int) { rx?.let { it.process(buf, len); level = it.rfDb.toFloat(); syncs = dec?.syncs ?: 0; rsInfo = dec?.let { if (it.rsCalibrated) "Reed-Solomon active, ${it.rsFixed} bytes repaired" else "Reed-Solomon waiting for a clean frame to calibrate" } ?: "" } }
 
     @Composable
     override fun Content(host: HostApi) {
@@ -52,7 +53,7 @@ class SondeModule : Module("Radiosonde") {
                 style = MaterialTheme.typography.titleSmall)
         }
         GeoPlot(track.takeLast(300).map { GeoPoint(it.lat, it.lon) })
-        Text("Frames with bit errors are dropped (no Reed-Solomon correction), so a strong signal is needed. Untested against a real sonde.",
+        Text("$rsInfo. Reed-Solomon parameters self-calibrate on a clean frame; untested against a real sonde.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

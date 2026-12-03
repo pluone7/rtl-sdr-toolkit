@@ -14,11 +14,17 @@ data class SondeFix(
 /**
  * Vaisala RS41 radiosonde decoder (4800 baud GFSK, 400-406 MHz) built from the published community frame description:
  * 64-bit header, byte-wise LSB-first bits, XOR scrambling with a 64-byte mask, then CRC-16 protected blocks.
- * Reed-Solomon error correction is not implemented, so frames with bit errors are dropped.
+ * Reed-Solomon (24 parity bytes, two interleaved codewords) repairs damaged frames. The exact code parameters are not
+ * confirmed from a reference frame, so the decoder self-calibrates: it only starts correcting after it has seen an
+ * error-free frame whose syndromes vanish under one of the candidate parameter sets.
  */
 class Rs41Decoder(private val onFix: (SondeFix) -> Unit) {
     var frames = 0; private set
     var syncs = 0; private set
+    var rsFixed = 0; private set
+    var rsCalibrated = false; private set
+    private var rsVar = -1
+    private val variants = listOf(0, 1, 112).flatMap { f -> listOf(false, true).map { r -> f to r } }
     private var serial = ""
     private var frameNo = 0
 
@@ -69,7 +75,52 @@ class Rs41Decoder(private val onFix: (SondeFix) -> Unit) {
     private fun i32(i: Int) = d(i) or (d(i + 1) shl 8) or (d(i + 2) shl 16) or (d(i + 3) shl 24)
     private fun i16(i: Int) = (d(i) or (d(i + 1) shl 8)).toShort().toInt()
 
+    private fun blocksOk(size: Int): Boolean {
+        var pos = 0x39
+        while (pos + 4 <= size) {
+            val id = d(pos); val len = d(pos + 1)
+            if (pos + 4 + len > size) break
+            if (id != 0x76 && !crc(pos + 2, len)) return false
+            pos += len + 4
+        }
+        return true
+    }
+
+    private fun rsPass(size: Int) {
+        val ml = (size - 56) / 2
+        val n = 24 + ml
+        val cw = Array(2) { IntArray(n) }
+        for (k in 0..1) {
+            for (i in 0 until 24) cw[k][i] = d(8 + 24 * k + i)
+            for (i in 0 until ml) cw[k][24 + i] = d(56 + 2 * i + k)
+        }
+        fun arr(k: Int, rev: Boolean) = if (rev) IntArray(n) { cw[k][n - 1 - it] } else cw[k].copyOf()
+        if (rsVar < 0) {
+            if (!blocksOk(size)) return
+            for ((vi, v) in variants.withIndex()) {
+                val rs = ReedSolomon(v.first)
+                if (rs.clean(arr(0, v.second), n) && rs.clean(arr(1, v.second), n)) { rsVar = vi; rsCalibrated = true; return }
+            }
+            return
+        }
+        val (fcr, rev) = variants[rsVar]
+        val rs = ReedSolomon(fcr)
+        for (k in 0..1) {
+            val a = arr(k, rev)
+            val before = a.copyOf()
+            val r = rs.decode(a, n)
+            if (r <= 0) continue
+            for (idx in 0 until n) if (a[idx] != before[idx]) {
+                val ci = if (rev) n - 1 - idx else idx
+                val off = if (ci < 24) 8 + 24 * k + ci else 56 + 2 * (ci - 24) + k
+                frame[off] = (frame[off].toInt() xor (a[idx] xor before[idx])).toByte()
+            }
+            rsFixed += r
+        }
+    }
+
     private fun parse(size: Int) {
+        rsPass(size)
         var pos = 0x39
         var gotPos = false
         while (pos + 4 <= size) {
