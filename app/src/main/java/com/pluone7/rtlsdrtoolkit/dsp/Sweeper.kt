@@ -24,6 +24,9 @@ class Sweeper(
     private var step = 0
     private var skip = 2
     @Volatile var progress = 0f; private set
+    @Volatile private var halted = false
+    /** Call from [onSweep] to stop stepping (the caller takes over the tuner). */
+    fun halt() { halted = true }
 
     private fun centerOf(k: Int) = startHz + usable / 2 + k * usable
     private val steps = (((stopHz - startHz) + usable - 1) / usable).toInt().coerceAtLeast(1)
@@ -45,7 +48,7 @@ class Sweeper(
         }
         step++
         progress = step.toFloat() / steps
-        if (step >= steps) { step = 0; onSweep(result.copyOf()) }
+        if (step >= steps) { step = 0; onSweep(result.copyOf()); if (halted) return }
         skip = 2
         host.device?.setCenterFreq(centerOf(step))
     }
