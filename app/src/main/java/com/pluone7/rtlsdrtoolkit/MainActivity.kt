@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity(), HostApi, SensorEventListener, Location
 
     private val modules: List<Module> = listOf(
         SpectrumModule(), RadioModule(), ScannerModule(), AdsbModule(), AprsModule(), AisModule(), AptModule(),
-        GsmModule(), LoggerModule(), DirectionModule(), IsmModule(),
+        SondeModule(), GsmModule(), LoggerModule(), DirectionModule(), IsmModule(),
     )
     private var sel by mutableIntStateOf(0)
 
