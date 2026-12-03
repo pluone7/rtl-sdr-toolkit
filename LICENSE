@@ -1,0 +1,6 @@
+This project is distributed under the GNU General Public License, version 2 or
+(at your option) any later version, because it links librtlsdr (GPL-2.0-or-later).
+Vendored components keep their own licenses:
+  app/src/main/cpp/rtlsdr/COPYING  (GPL-2.0, RTL-SDR Blog fork of Osmocom librtlsdr)
+  app/src/main/cpp/libusb/COPYING  (LGPL-2.1, libusb)
+See https://www.gnu.org/licenses/old-licenses/gpl-2.0.html for the full text.
