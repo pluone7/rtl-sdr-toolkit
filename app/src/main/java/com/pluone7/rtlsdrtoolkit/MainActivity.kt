@@ -118,7 +118,7 @@ class MainActivity : ComponentActivity() {
         running = true
     }
 
-    private fun setMode(m: Int) {
+    private fun switchMode(m: Int) {
         if (m == mode) return
         val wasRunning = running
         if (wasRunning) startStop()
@@ -168,8 +168,8 @@ class MainActivity : ComponentActivity() {
             Text("RTL-SDR Toolkit", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(mode == 0, { setMode(0) }, { Text("Spectrum") })
-                FilterChip(mode == 1, { setMode(1) }, { Text("ADS-B") })
+                FilterChip(mode == 0, { switchMode(0) }, { Text("Spectrum") })
+                FilterChip(mode == 1, { switchMode(1) }, { Text("ADS-B") })
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
