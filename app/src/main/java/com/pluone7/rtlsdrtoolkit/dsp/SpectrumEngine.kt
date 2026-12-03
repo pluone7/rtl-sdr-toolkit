@@ -10,6 +10,8 @@ class SpectrumEngine(
     val fftSize: Int = 1024,
     private val onFrame: (FloatArray) -> Unit,
     private val onError: (String) -> Unit,
+    /** Optional raw IQ tap (e.g. ADS-B decoder). Called on the read thread. */
+    private val onRaw: ((ByteArray, Int) -> Unit)? = null,
 ) {
     private val running = AtomicBoolean(false)
     private var thread: Thread? = null
@@ -45,6 +47,7 @@ class SpectrumEngine(
                 try { r.write(chunk, 0, n); recordedBytes += n }
                 catch (e: Exception) { recorder = null; onError("Recording stopped: ${e.message}") }
             }
+            onRaw?.invoke(chunk, n)
             val frames = n / (fftSize * 2)
             if (frames == 0) continue
             acc.fill(0f)

@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.pluone7.rtlsdrtoolkit.adsb.AdsbDecoder
+import com.pluone7.rtlsdrtoolkit.adsb.Aircraft
 import com.pluone7.rtlsdrtoolkit.dsp.Export
 import com.pluone7.rtlsdrtoolkit.dsp.SpectrumEngine
 import com.pluone7.rtlsdrtoolkit.ui.Waterfall
@@ -49,6 +51,12 @@ class MainActivity : ComponentActivity() {
     private var ppm by mutableStateOf("0")
     private var directSampling by mutableStateOf(false)
     private var tuner by mutableStateOf("")
+    private var mode by mutableIntStateOf(0) // 0 = spectrum, 1 = ADS-B
+    private val adsb = AdsbDecoder()
+    private var aircraftList by mutableStateOf(emptyList<Aircraft>())
+    private var adsbMsgs by mutableLongStateOf(0L)
+    private var selfTestText by mutableStateOf("")
+    private var lastUiMs = 0L
 
     private val outDir get() = File(getExternalFilesDir(null), "rtlsdr").also { it.mkdirs() }
     private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
@@ -97,10 +105,38 @@ class MainActivity : ComponentActivity() {
         if (running) { engine?.stop(); engine = null; running = false; recording = false; return }
         applySettings()
         engine = SpectrumEngine(d, FFT,
-            onFrame = { f -> spectrum = f; waterfall.push(f); wfTick++ },
+            onFrame = { f ->
+                spectrum = f; waterfall.push(f); wfTick++
+                val now = System.currentTimeMillis()
+                if (mode == 1 && now - lastUiMs > 500) {
+                    lastUiMs = now; adsb.prune(); aircraftList = adsb.snapshot(); adsbMsgs = adsb.messageCount
+                }
+            },
+            onRaw = if (mode == 1) { b, n -> adsb.process(b, n) } else null,
             onError = { m -> runOnUiThread { status = m; running = false; recording = false } },
         ).also { it.start() }
         running = true
+    }
+
+    private fun setMode(m: Int) {
+        if (m == mode) return
+        val wasRunning = running
+        if (wasRunning) startStop()
+        mode = m
+        if (m == 1) { freqMhz = "1090.000"; sampleRate = 2_000_000 } else { sampleRate = 2_400_000 }
+        status = if (m == 1) "ADS-B: use 1090 MHz at 2 Msps. Aircraft need line of sight; dipole arms about 6.9 cm each, vertical."
+        else "Spectrum mode."
+        if (wasRunning) startStop()
+    }
+
+    private fun exportAircraft() {
+        val f = File(outDir, "aircraft-${stamp()}.csv")
+        f.bufferedWriter().use { w ->
+            w.write("icao,callsign,altitude_ft,speed_kt,heading_deg,vrate_fpm,lat,lon,messages\n")
+            for (a in aircraftList) w.write("${a.icaoHex},${a.callsign},${a.altitudeFt ?: ""},${a.speedKt?.toInt() ?: ""}," +
+                "${a.headingDeg?.toInt() ?: ""},${a.vRateFpm ?: ""},${a.lat ?: ""},${a.lon ?: ""},${a.messages}\n")
+        }
+        status = "Aircraft saved: ${f.absolutePath}"
     }
 
     private fun toggleRecord() {
@@ -131,6 +167,10 @@ class MainActivity : ComponentActivity() {
         ) {
             Text("RTL-SDR Toolkit", style = MaterialTheme.typography.titleLarge)
             Text(status, style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(mode == 0, { setMode(0) }, { Text("Spectrum") })
+                FilterChip(mode == 1, { setMode(1) }, { Text("ADS-B") })
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (d == null) Button(onClick = { connect() }) { Text("Connect") }
@@ -181,6 +221,7 @@ class MainActivity : ComponentActivity() {
                 OutlinedButton(onClick = { exportCsv() }, enabled = running) { Text("Export CSV") }
             }
             if (tuner.isNotEmpty()) Text("Tuner: $tuner", style = MaterialTheme.typography.bodySmall)
+            if (mode == 1) AdsbPanel()
         }
     }
 
@@ -213,6 +254,50 @@ class MainActivity : ComponentActivity() {
                 dstSize = IntSize(size.width.toInt(), size.height.toInt()),
                 filterQuality = FilterQuality.Low,
             )
+        }
+    }
+
+    @Composable
+    private fun AdsbPanel() {
+        Text("ADS-B: ${aircraftList.size} aircraft, $adsbMsgs valid messages", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { selfTestText = AdsbDecoder.selfTest() }) { Text("Decoder self-test") }
+            OutlinedButton(onClick = { exportAircraft() }, enabled = aircraftList.isNotEmpty()) { Text("Export CSV") }
+        }
+        if (selfTestText.isNotEmpty()) Text(selfTestText, style = MaterialTheme.typography.bodySmall)
+        Radar(aircraftList)
+        for (a in aircraftList) {
+            val pos = if (a.lat != null) "%.3f, %.3f".format(a.lat, a.lon) else "no position yet"
+            Text(
+                "${a.icaoHex}  ${a.callsign.ifEmpty { "-" }}  ${a.altitudeFt?.let { "$it ft" } ?: "- ft"}  " +
+                    "${a.speedKt?.let { "${it.toInt()} kt" } ?: "- kt"}  ${a.headingDeg?.let { "${it.toInt()}°" } ?: "-"}\n$pos  (${a.messages} msgs)",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+
+    /** Plain north-up plot of decoded positions, scaled to fit; no map tiles needed. */
+    @Composable
+    private fun Radar(list: List<Aircraft>) {
+        val pts = list.filter { it.lat != null && it.lon != null }
+        Canvas(Modifier.fillMaxWidth().height(240.dp)) {
+            val cx = size.width / 2; val cy = size.height / 2
+            drawCircle(Color(0x33FFFFFF), size.minDimension / 2 - 4f, Offset(cx, cy), style = Stroke(1f))
+            drawCircle(Color(0x33FFFFFF), size.minDimension / 4, Offset(cx, cy), style = Stroke(1f))
+            if (pts.isEmpty()) return@Canvas
+            val lat0 = pts.map { it.lat!! }.average(); val lon0 = pts.map { it.lon!! }.average()
+            val kx = Math.cos(Math.toRadians(lat0))
+            val maxR = pts.maxOf { Math.hypot((it.lon!! - lon0) * kx, it.lat!! - lat0) }.coerceAtLeast(0.05)
+            val scale = (size.minDimension / 2 - 12f) / maxR.toFloat()
+            for (a in pts) {
+                val x = cx + ((a.lon!! - lon0) * kx * scale).toFloat()
+                val y = cy - ((a.lat!! - lat0) * scale).toFloat()
+                drawCircle(Color(0xFFFFB74D), 5f, Offset(x, y))
+                a.headingDeg?.let { h ->
+                    val r = Math.toRadians(h)
+                    drawLine(Color(0xFFFFB74D), Offset(x, y), Offset(x + (Math.sin(r) * 16).toFloat(), y - (Math.cos(r) * 16).toFloat()), 2f)
+                }
+            }
         }
     }
 }
