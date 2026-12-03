@@ -5,7 +5,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.pluone7.rtlsdrtoolkit.dsp.ComplexFir
 import com.pluone7.rtlsdrtoolkit.dsp.FcchDetector
+import com.pluone7.rtlsdrtoolkit.dsp.Gsm
+import com.pluone7.rtlsdrtoolkit.dsp.Taps
 import com.pluone7.rtlsdrtoolkit.dsp.Sweeper
 import com.pluone7.rtlsdrtoolkit.dsp.Util
 import com.pluone7.rtlsdrtoolkit.ui.GeoPlot
@@ -17,14 +20,15 @@ import java.util.Locale
 /**
  * GSM carrier survey: sweeps the downlink band, lists ARFCN channels with a signal, and confirms broadcast (BCCH)
  * carriers by detecting their FCCH tone. It logs signal levels with GPS for coverage maps and alerts when a carrier
- * appears or disappears. It does NOT decode cell identity (MCC/MNC/LAC/Cell ID) and never touches call or SMS content.
+ * appears or disappears. For confirmed broadcast carriers it then decodes the public system information (BSIC, MCC, MNC,
+ * LAC, Cell ID). It never touches call or SMS content (those are encrypted and not decoded).
  */
 class GsmModule : Module("GSM") {
     override val defaultFreqHz = 947_000_000L
     override val defaultRate = 2_000_000
 
     data class Cell(val arfcn: Int, val mhz: Double, val db: Float, val hits: Int, val offsetKhz: Double)
-    private enum class St { IDLE, SWEEP, DWELL }
+    private enum class St { IDLE, SWEEP, DWELL, CAPTURE, DECODING }
 
     private var is1800 by mutableStateOf(false)
     private var results by mutableStateOf(emptyList<Cell>())
@@ -46,6 +50,18 @@ class GsmModule : Module("GSM") {
     private var chunks = 0
     private var found = ArrayList<Cell>()
     private var prevBcch = HashSet<Int>()
+    private var ids by mutableStateOf(emptyMap<Int, Gsm.Result>())
+    private var identify by mutableStateOf(true)
+    private val idTries = HashMap<Int, Int>()
+    private var idQueue = ArrayDeque<Cell>()
+    private var idCell: Cell? = null
+    private val capN = 2_700_000 // 2.5 s at 1.083 MHz
+    private var capI = FloatArray(0); private var capQ = FloatArray(0)
+    private var capPos = 0
+    private var capSkip = 0
+    private val capFir = ComplexFir(Taps.lowpass(63, 100_000.0, Gsm.FS), 1)
+    private var tmpI = FloatArray(0); private var tmpQ = FloatArray(0)
+    private var outI = FloatArray(0); private var outQ = FloatArray(0)
 
     private fun arfcnList(): List<Pair<Int, Double>> =
         if (is1800) (512..885).map { it to (1805.2 + 0.2 * (it - 512)) * 1e6 }
@@ -120,7 +136,47 @@ class GsmModule : Module("GSM") {
                 })
             }
         }
+        if (identify && st != St.IDLE) {
+            idQueue = ArrayDeque(bcch.filter { (idTries[it.arfcn] ?: 0) < 3 && ids[it.arfcn]?.complete != true }.sortedByDescending { it.db }.take(2))
+            if (idQueue.isNotEmpty()) { nextIdentify(); return }
+        }
         if (st != St.IDLE) startSweep()
+    }
+
+    private fun nextIdentify() {
+        val c = idQueue.removeFirstOrNull()
+        if (c == null) { if (st != St.IDLE) startSweep(); return }
+        val h = hostRef ?: return
+        idCell = c
+        idTries[c.arfcn] = (idTries[c.arfcn] ?: 0) + 1
+        capI = FloatArray(capN); capQ = FloatArray(capN); capPos = 0; capSkip = 3
+        h.configure(Math.round(c.mhz * 1e6), 1_083_333)
+        phase = "decoding cell identity ARFCN ${c.arfcn} (capturing 2.5 s)"
+        st = St.CAPTURE
+    }
+
+    private fun runDecode() {
+        val c = idCell ?: return
+        st = St.DECODING
+        val hz = c.mhz * 1e6
+        val ii = capI; val qq = capQ
+        Thread {
+            val r = runCatching { Gsm.decode(ii, qq, capN, hz) }.getOrElse { Gsm.Result(error = it.message ?: "decoder error") }
+            ids = ids + (c.arfcn to r)
+            if (r.complete) {
+                val loc = hostRef?.location()
+                runCatching {
+                    File(hostRef!!.outDir, "gsm-identity.csv").appendText(String.format(Locale.US, "%d,%s,%s,%d,%.3f,%d,%d,%d,%d,%d\n",
+                        System.currentTimeMillis(), loc?.first ?: "", loc?.second ?: "", c.arfcn, c.mhz, r.mcc, r.mnc, r.lac, r.cellId, r.bsic))
+                }
+                alert("ARFCN ${c.arfcn}: MCC ${r.mcc} MNC ${r.mnc} LAC ${r.lac} CID ${r.cellId}")
+            }
+            if (st == St.DECODING) {
+                val h = hostRef
+                if (h != null && idQueue.isNotEmpty()) { st = St.IDLE; nextIdentify() }
+                else { h?.configure(h.centerHz, 2_000_000); startSweep() }
+            }
+        }.start()
     }
 
     private fun alert(msg: String) {
@@ -136,7 +192,21 @@ class GsmModule : Module("GSM") {
                 fcch.feed(buf, len); chunks++
                 if (chunks >= 26) finishDwell()
             }
-            St.IDLE -> {}
+            St.CAPTURE -> {
+                if (capSkip > 0) { capSkip--; return }
+                val n = len / 2
+                if (tmpI.size < n) { tmpI = FloatArray(n); tmpQ = FloatArray(n); outI = FloatArray(n); outQ = FloatArray(n) }
+                for (k in 0 until n) {
+                    tmpI[k] = ((buf[2 * k].toInt() and 0xFF) - 127.5f) / 127.5f
+                    tmpQ[k] = ((buf[2 * k + 1].toInt() and 0xFF) - 127.5f) / 127.5f
+                }
+                val m = capFir.process(tmpI, tmpQ, n, outI, outQ)
+                val take = minOf(m, capN - capPos)
+                System.arraycopy(outI, 0, capI, capPos, take); System.arraycopy(outQ, 0, capQ, capPos, take)
+                capPos += take
+                if (capPos >= capN) runDecode()
+            }
+            St.DECODING, St.IDLE -> {}
         }
     }
 
@@ -147,7 +217,15 @@ class GsmModule : Module("GSM") {
             FilterChip(!is1800, { is1800 = false }, { Text("GSM900") })
             FilterChip(is1800, { is1800 = true }, { Text("GSM1800") })
         }
-        Text("Change band, then Stop and Start. Cell identity (MCC/MNC/LAC/Cell ID) is not decoded.", style = MaterialTheme.typography.bodySmall)
+        Row { Checkbox(identify, { identify = it }); Text("Decode cell identity (MCC/MNC/LAC/Cell ID) of confirmed carriers", Modifier.padding(top = 12.dp)) }
+        Text("Change band, then Stop and Start. Experimental: not yet tested on real hardware.", style = MaterialTheme.typography.bodySmall)
+        if (ids.isNotEmpty()) {
+            Text("Cell identity", style = MaterialTheme.typography.titleSmall)
+            for ((a, r) in ids.entries.sortedBy { it.key }) Text(
+                if (r.complete) "ARFCN $a  MCC ${r.mcc}  MNC ${r.mnc}  LAC ${r.lac}  Cell ID ${r.cellId}  BSIC ${r.bsic / 8}${r.bsic % 8}"
+                else if (r.mcc >= 0) "ARFCN $a  MCC ${r.mcc}  MNC ${r.mnc}  LAC ${r.lac}  (Cell ID not heard yet)  BSIC ${r.bsic / 8}${r.bsic % 8}"
+                else "ARFCN $a  ${r.error ?: "no result"}", style = MaterialTheme.typography.bodySmall)
+        }
         if (sweepPlot.isNotEmpty()) LinePlot(sweepPlot, Util.median(sweepPlot) - 10f, Util.median(sweepPlot) + 50f, 120)
         Text("Carriers with signal", style = MaterialTheme.typography.titleSmall)
         for (c in results.take(20)) Text(
