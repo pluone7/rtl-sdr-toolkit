@@ -44,7 +44,7 @@ class SatModule : Module("Sat/DAB") {
                 h.configure((f - 100_000).toLong(), 1_200_000)
                 val afsk = Afsk1200()
                 val hdlc = HdlcDecoder { bytes, _ ->
-                    Ax25.parse(bytes, System.currentTimeMillis())?.let { p -> total++; frames = (listOf("${p.src}>${p.dest}  ${p.info.take(80)}") + frames).take(60) }
+                    Ax25.parse(bytes, System.currentTimeMillis())?.let { p -> total++; frames = (listOf("${p.src}>${p.path}  ${p.info.take(80)}") + frames).take(60) }
                 }
                 val slicer = BitSlicer(40.0, hdlc, false)
                 rx = Receiver(Demod.NFM, 1_200_000, -100_000.0 + doppler) { a, n -> for (i in 0 until n) slicer.push(afsk.demod(a[i])) }
