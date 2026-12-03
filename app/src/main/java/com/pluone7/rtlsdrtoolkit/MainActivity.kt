@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity(), HostApi, SensorEventListener, Location
     private var schedInfo by mutableStateOf("")
 
     private val modules: List<Module> = listOf(
-        SpectrumModule(), AdsbModule(),
+        SpectrumModule(), RadioModule(), ScannerModule(), AdsbModule(), LoggerModule(), DirectionModule(),
     )
     private var sel by mutableIntStateOf(0)
 
