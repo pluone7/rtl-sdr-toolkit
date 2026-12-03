@@ -53,7 +53,7 @@ class AdsbDecoder(private val nowMs: () -> Long = { System.currentTimeMillis() }
         val lo = intArrayOf(m[p + 1].toInt(), m[p + 3].toInt(), m[p + 4].toInt(), m[p + 5].toInt(),
             m[p + 6].toInt(), m[p + 8].toInt())
         val minHi = hi.min(); val maxLo = lo.max()
-        return minHi > 12 && minHi > maxLo + maxLo / 2
+        return minHi > 5 && minHi > maxLo + maxLo / 2
     }
 
     private fun demod(start: Int, out: ByteArray): Boolean {
