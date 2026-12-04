@@ -59,6 +59,11 @@ class RadioModule : Module("Radio") {
     private fun squelchDb() = if (squelch <= -69f) -200.0 else squelch.toDouble()
 
     override fun onIq(buf: ByteArray, len: Int) { if (lock.active) { lock.feed(buf, len); return }; receiver?.process(buf, len) }
+    override fun onTapFreq(hz: Long, host: HostApi): Boolean {
+        val st = when (mode) { Demod.WFM -> 0.05; Demod.AM -> 0.025; Demod.NFM -> 0.0125; else -> 0.001 }
+        val mhz = Math.round(hz / 1e6 / st) * st
+        freqMhz = "%.4f".format(mhz); tune(); return true
+    }
     override fun onFrame(db: FloatArray) {
         val now = System.currentTimeMillis()
         if (now - lastUi > 250) { lastUi = now; receiver?.let { level = it.rfDb.toFloat() } }

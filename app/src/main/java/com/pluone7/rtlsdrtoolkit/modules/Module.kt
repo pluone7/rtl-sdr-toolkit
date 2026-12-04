@@ -35,5 +35,7 @@ abstract class Module(val title: String) {
     open fun onIq(buf: ByteArray, len: Int) {}
     /** Averaged spectrum frame (about every 10 ms while running). */
     open fun onFrame(db: FloatArray) {}
+    /** User tapped the spectrum or waterfall at an absolute frequency. Return false if this tab cannot tune that way. */
+    open fun onTapFreq(hz: Long, host: HostApi): Boolean = false
     @Composable abstract fun Content(host: HostApi)
 }

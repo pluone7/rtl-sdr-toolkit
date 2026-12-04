@@ -45,6 +45,7 @@ class SondeModule : Module("Radiosonde") {
     override fun onSelected(host: HostApi) { hostRef = host; tune(); host.postStatus("Radiosonde: find the sonde frequency with the Scanner on 400-406 MHz (peaks 10 kHz wide), then tune here.") }
     override fun onStart(host: HostApi) { hostRef = host; tune() }
     override fun onStop() { rx = null }
+    override fun onTapFreq(hz: Long, host: HostApi): Boolean { freq = "%.3f".format(Math.round(hz / 5_000.0) * 0.005); tune(); return true }
     override fun onIq(buf: ByteArray, len: Int) { if (lock.active) { lock.feed(buf, len); return }; rx?.let { it.process(buf, len); level = it.rfDb.toFloat(); syncs = dec?.syncs ?: 0; info = dec?.info ?: ""; rsInfo = dec?.let { if (it !is Rs41Adapter) it.note else if (it.rsCalibrated) "Reed-Solomon active, ${it.rsFixed} bytes repaired" else "Reed-Solomon waiting for a clean frame to calibrate" } ?: "" } }
 
     @Composable

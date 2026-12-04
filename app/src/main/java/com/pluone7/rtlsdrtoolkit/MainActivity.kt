@@ -39,6 +39,9 @@ import com.pluone7.rtlsdrtoolkit.dsp.Export
 import com.pluone7.rtlsdrtoolkit.dsp.SpectrumEngine
 import com.pluone7.rtlsdrtoolkit.modules.*
 import com.pluone7.rtlsdrtoolkit.ui.LinePlot
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import com.pluone7.rtlsdrtoolkit.ui.Waterfall
 import com.pluone7.rtlsdrtoolkit.usb.RtlSdrDevice
 import java.io.File
@@ -261,8 +264,9 @@ class MainActivity : ComponentActivity(), HostApi, SensorEventListener, Location
                 }
             }
             Text("%.4f MHz  |  %d ksps".format(centerHz / 1e6, sampleRate / 1000), style = MaterialTheme.typography.bodySmall)
-            LinePlot(spectrum, -100f, 0f, 120)
-            WaterfallView()
+            Text("Tap or drag on the spectrum or waterfall to tune", style = MaterialTheme.typography.labelSmall)
+            Box(Modifier.tapTune()) { LinePlot(spectrum, -100f, 0f, 120) }
+            Box(Modifier.tapTune()) { WaterfallView() }
 
             HorizontalDivider()
             modules[sel].Content(this@MainActivity)
@@ -294,6 +298,21 @@ class MainActivity : ComponentActivity(), HostApi, SensorEventListener, Location
                 if (tuner.isNotEmpty()) Text("Tuner: $tuner", style = MaterialTheme.typography.bodySmall)
             }
         }
+    }
+
+    /** Tap or drag release on a spectrum view tunes the active tab to that frequency. */
+    private fun Modifier.tapTune(): Modifier = this
+        .pointerInput(Unit) { detectTapGestures { o -> tuneFraction(o.x / size.width) } }
+        .pointerInput(Unit) {
+            var lastX = 0f
+            detectDragGestures(onDragEnd = { tuneFraction(lastX / size.width) }) { change, _ -> lastX = change.position.x }
+        }
+
+    private fun tuneFraction(frac: Float) {
+        if (!running) { status = "Press Start, then tap the spectrum to tune."; return }
+        val hz = (centerHz + (frac.coerceIn(0f, 1f) - 0.5) * sampleRate).toLong()
+        if (!modules[sel].onTapFreq(hz, this)) status = "This tab cannot be tuned by tapping the spectrum."
+        else status = "Tuned %.4f MHz".format(hz / 1e6)
     }
 
     @Composable

@@ -58,6 +58,7 @@ class SatModule : Module("Sat/DAB") {
     override fun onSelected(host: HostApi) { hostRef = host; tune() }
     override fun onStart(host: HostApi) { hostRef = host; tune() }
     override fun onStop() { rx = null }
+    override fun onTapFreq(hz: Long, host: HostApi): Boolean { freq = "%.4f".format(hz / 1e6); tune(); return true }
 
     override fun onIq(buf: ByteArray, len: Int) {
         if (lock.active) { lock.feed(buf, len); return }
