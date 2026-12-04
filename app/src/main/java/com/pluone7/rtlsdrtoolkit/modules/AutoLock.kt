@@ -20,22 +20,60 @@ class AutoLock {
         if (!host.running) { message = "Press Start first"; return }
         if (stopMhz <= startMhz) { message = "Bad range"; return }
         val a = (startMhz * 1e6).toLong(); val b = (stopMhz * 1e6).toLong()
+        val binHz = 2_000_000 / 1024.0
+        val n = ((b - a) / binHz).toInt() + 1
+        val hold = FloatArray(n) { -200f }
+        val passes = 3
+        var pass = 0
         host.configure(a + 600_000, 2_000_000)
-        message = "Auto scan %.1f-%.1f MHz...".format(startMhz, stopMhz)
-        var s: Sweeper? = null
-        s = Sweeper(host, a, b) { p ->
-            s?.halt()
-            val found = ArrayList<Double>()
-            for ((hz, _) in s!!.peaks(p, 10f, 60)) {
-                if (found.none { Math.abs(it - hz) < 12_500.0 }) found += hz
-                if (found.size >= count) break
+        active = true
+        fun runPass() {
+            message = "Auto scan %.1f-%.1f MHz, pass %d/%d...".format(startMhz, stopMhz, pass + 1, passes)
+            var s: Sweeper? = null
+            s = Sweeper(host, a, b) { p ->
+                s?.halt()
+                for (i in 0 until minOf(n, p.size)) if (p[i] > hold[i]) hold[i] = p[i]
+                pass++
+                if (pass < passes) runPass() else finish(hold, a, binHz, count, onDone)
             }
-            active = false; sw = null
-            message = if (found.isEmpty()) "No signal found in range" else "Locked %.4f MHz".format(found[0] / 1e6)
-            onDone(found.map { it / 1e6 })
+            sw = s
+            s.begin()
         }
-        sw = s; active = true
-        s.begin()
+        runPass()
+    }
+
+    private fun finish(hold: FloatArray, a: Long, binHz: Double, count: Int, onDone: (List<Double>) -> Unit) {
+        val n = hold.size
+        // The RTL-SDR has a DC spike at the centre of every 1.2 MHz step: replace those bins by interpolation.
+        var c = a + 600_000L
+        while (c < a + n * binHz + 600_000) {
+            val ci = ((c - a) / binHz).toInt()
+            val l = ci - 6; val r = ci + 6
+            if (l >= 0 && r < n) for (i in ci - 5..ci + 5) hold[i] = hold[l] + (hold[r] - hold[l]) * (i - l) / (r - l).toFloat()
+            c += 1_200_000L
+        }
+        val sorted = hold.sortedArray(); val med = sorted[n / 2]
+        val cand = ArrayList<Pair<Int, Float>>()
+        for (i in 4 until n - 4) {
+            val v = hold[i]
+            if (v < med + 10f) continue
+            var mx = true
+            for (k in -4..4) if (hold[i + k] > v) { mx = false; break }
+            if (mx) cand += i to v
+        }
+        val found = ArrayList<Double>()
+        for ((i, v) in cand.sortedByDescending { it.second }) {
+            // centre of the contiguous region within 6 dB of the peak (gives the middle of a wide FM station)
+            var l = i; var r = i
+            while (l > 0 && i - l < 60 && hold[l - 1] > v - 6f) l--
+            while (r < n - 1 && r - i < 60 && hold[r + 1] > v - 6f) r++
+            val hz = a + (l + r) / 2.0 * binHz
+            if (found.none { Math.abs(it - hz) < 25_000.0 }) found += hz
+            if (found.size >= count) break
+        }
+        active = false; sw = null
+        message = if (found.isEmpty()) "No signal found in range" else "Locked %.4f MHz (%.0f dB over noise)".format(found[0] / 1e6, (cand.maxOfOrNull { it.second } ?: med) - med)
+        onDone(found.map { it / 1e6 })
     }
 
     fun feed(buf: ByteArray, len: Int) { sw?.feed(buf, len) }
