@@ -39,6 +39,8 @@ class GsmModule : Module("GSM") {
     private var cov by mutableStateOf(emptyList<Triple<Double, Double, Float>>())
     private var known = HashMap<Int, Triple<Long, Long, Float>>() // first, last, max dB
     private var dbSize by mutableIntStateOf(0)
+    private var hist by mutableStateOf(emptyMap<Int, List<Float>>())
+    private var showHelp by mutableStateOf(false)
 
     @Volatile private var st = St.IDLE
     private var sw: Sweeper? = null
@@ -129,6 +131,7 @@ class GsmModule : Module("GSM") {
             known[c.arfcn] = Triple(k?.first ?: now, now, maxOf(k?.third ?: -200f, c.db))
         }
         dbSize = known.size
+        hist = hist + bcch.associate { c -> c.arfcn to ((hist[c.arfcn] ?: emptyList()) + c.db).takeLast(40) }
         if (loc != null && bcch.isNotEmpty()) cov = cov + Triple(loc.first, loc.second, bcch.maxOf { it.db })
         h?.let { host ->
             runCatching {
@@ -219,6 +222,9 @@ class GsmModule : Module("GSM") {
             FilterChip(is1800, { is1800 = true }, { Text("GSM1800") })
         }
         Row { Checkbox(identify, { identify = it }); Text("Decode cell identity (MCC/MNC/LAC/Cell ID) of confirmed carriers", Modifier.padding(top = 12.dp)) }
+        Text(Info.band(if (is1800) "GSM1800" else "GSM900"), style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { showHelp = !showHelp }) { Text(if (showHelp) "Hide glossary" else "What do these terms mean?") }
+        if (showHelp) Text(Info.GSM, style = MaterialTheme.typography.bodySmall)
         Text("Change band, then Stop and Start. Experimental: not yet tested on real hardware.", style = MaterialTheme.typography.bodySmall)
         if (ids.isNotEmpty()) {
             Text("Cell identity", style = MaterialTheme.typography.titleSmall)
@@ -238,6 +244,11 @@ class GsmModule : Module("GSM") {
                         cell?.let { extra += "signal ${Networks.quality(it.db - floor)} (%.0f dB over noise)".format(it.db - floor) }
                         if (r.offsetHz != 0.0) extra += "dongle error %.1f ppm".format(-r.offsetHz / ((ch?.second ?: 940.0) * 1e6) * 1e6)
                         if (extra.isNotEmpty()) Text(extra.joinToString("  |  "), style = MaterialTheme.typography.bodySmall)
+                        known[a]?.let { k ->
+                            val tf = java.text.SimpleDateFormat("HH:mm:ss", Locale.US)
+                            Text("first seen ${tf.format(java.util.Date(k.first))}, last seen ${tf.format(java.util.Date(k.second))}, best %.0f dB".format(k.third), style = MaterialTheme.typography.bodySmall)
+                        }
+                        hist[a]?.takeIf { it.size >= 3 }?.let { h -> LinePlot(h.toFloatArray(), h.min() - 3f, h.max() + 3f, 50) }
                     }
                 }
             }

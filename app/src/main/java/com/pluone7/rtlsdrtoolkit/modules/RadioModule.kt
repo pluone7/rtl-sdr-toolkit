@@ -28,6 +28,7 @@ class RadioModule : Module("Radio") {
     private var cw: CwDecoder? = null
     private var hostRef: HostApi? = null
     private val lock = AutoLock()
+    private var infoText by mutableStateOf(Info.mode(Demod.WFM))
 
     private val presets = listOf(
         Triple("FM 100", 100.0, Demod.WFM), Triple("Air 121.5", 121.5, Demod.AM), Triple("Air 123.45", 123.45, Demod.AM),
@@ -73,12 +74,13 @@ class RadioModule : Module("Radio") {
     override fun Content(host: HostApi) {
         Text("Radio receiver (plays through the phone speaker or headphones)", style = MaterialTheme.typography.titleMedium)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for ((l, f, m) in presets) AssistChip(onClick = { freqMhz = "%.4f".format(f); mode = m; tune() }, label = { Text(l) })
+            for ((l, f, m) in presets) AssistChip(onClick = { freqMhz = "%.4f".format(f); mode = m; infoText = Info.preset(l).ifEmpty { Info.mode(m) }; tune() }, label = { Text(l) })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (m in listOf(Demod.WFM, Demod.NFM, Demod.AM, Demod.USB, Demod.LSB, Demod.CW))
-                FilterChip(mode == m, { mode = m; tune() }, { Text(m.label) })
+                FilterChip(mode == m, { mode = m; infoText = Info.mode(m); tune() }, { Text(m.label) })
         }
+        Text(infoText, style = MaterialTheme.typography.bodySmall)
         AutoLockRow(host, lock, when (mode) { Demod.WFM -> "87.5-108"; Demod.AM -> "118-137"; else -> "144-148" }) { l -> l.firstOrNull()?.let { freqMhz = "%.4f".format(it); tune() } ?: tune() }
         when (mode) {
             Demod.WFM -> FreqSlider(freqMhz, 87.5, 108.0, 0.05, { freqMhz = it }, { tune() })

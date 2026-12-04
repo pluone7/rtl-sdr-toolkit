@@ -55,6 +55,7 @@ class SondeModule : Module("Radiosonde") {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (ty in listOf("Auto", "RS41", "DFM", "M10", "RS92")) FilterChip(type == ty, { type = ty; tune() }, { Text(ty) })
         }
+        Text(Info.sonde(type), style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz (400-406)") }, singleLine = true, modifier = Modifier.weight(1f))
             Button(onClick = { tune() }) { Text("Tune") }

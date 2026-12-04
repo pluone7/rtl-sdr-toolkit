@@ -125,6 +125,7 @@ class SatModule : Module("Sat/DAB") {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz") }, singleLine = true, modifier = Modifier.weight(1f))
             Button(onClick = { tune() }) { Text("Tune") }
         }
+        Text(Info.sat(mode.name), style = MaterialTheme.typography.bodySmall)
         Text("Signal ${"%.0f".format(level)} dBFS", style = MaterialTheme.typography.bodySmall)
         when (mode) {
             Mode.AX25 -> {

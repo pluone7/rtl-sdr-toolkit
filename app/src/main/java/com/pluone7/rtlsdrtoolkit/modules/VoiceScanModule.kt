@@ -50,6 +50,7 @@ class VoiceScanModule : Module("Voice scan") {
     private var audio: AudioOut? = null
     private var hostRef: HostApi? = null
     private val lock = AutoLock()
+    private var presetNote by mutableStateOf("")
 
     private fun parse(): List<Ch> = listText.lines().mapNotNull { l ->
         val s = l.trim(); if (s.isEmpty()) return@mapNotNull null
@@ -130,8 +131,9 @@ class VoiceScanModule : Module("Voice scan") {
         Text("Voice scanner: $status", style = MaterialTheme.typography.titleMedium)
         Text("Unencrypted analogue FM/AM voice only. Encrypted or digital systems are not decoded. Check the rules for monitoring non-broadcast services where you live (in some countries, including parts of India, listening to police or other official services is restricted).", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (k in listOf("PMR446", "Marine VHF", "Air (AM)", "Ham 2m/70cm")) FilterChip(false, { presetList(k) }, { Text(k) })
+            for (k in listOf("PMR446", "Marine VHF", "Air (AM)", "Ham 2m/70cm")) FilterChip(false, { presetList(k); presetNote = Info.voicePreset(k) }, { Text(k) })
         }
+        if (presetNote.isNotEmpty()) Text(presetNote, style = MaterialTheme.typography.bodySmall)
         AutoLockRow(host, lock, "430-440", 12) { l ->
             if (l.isNotEmpty()) { listText = l.sorted().joinToString("\n") { "%.5f".format(it) }; chans = parse(); idx = 0 }
             goto(0)

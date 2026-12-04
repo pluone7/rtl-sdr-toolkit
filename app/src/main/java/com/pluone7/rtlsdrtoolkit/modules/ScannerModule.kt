@@ -65,6 +65,7 @@ class ScannerModule : Module("Scanner") {
             bands.forEachIndexed { i, b -> FilterChip(!useCustom && band == i, { band = i; useCustom = false }, { Text(b.name) }) }
             FilterChip(useCustom, { useCustom = true }, { Text("Custom") })
         }
+        Text(if (useCustom) Info.band("") else Info.band(bands[band].name), style = MaterialTheme.typography.bodySmall)
         if (useCustom) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(custStart, { custStart = it }, label = { Text("Start MHz") }, singleLine = true, modifier = Modifier.weight(1f))
             OutlinedTextField(custStop, { custStop = it }, label = { Text("Stop MHz") }, singleLine = true, modifier = Modifier.weight(1f))
