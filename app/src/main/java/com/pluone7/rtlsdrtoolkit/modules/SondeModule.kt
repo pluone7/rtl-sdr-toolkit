@@ -21,7 +21,8 @@ class SondeModule : Module("Radiosonde") {
     private var rsInfo by mutableStateOf("")
     private var level by mutableFloatStateOf(-100f)
     @Volatile private var rx: Receiver? = null
-    private var type by mutableStateOf("RS41")
+    private var type by mutableStateOf("Auto")
+    private var info by mutableStateOf("")
     private var dec: SondeDecoder? = null
     private var hostRef: HostApi? = null
 
@@ -33,6 +34,8 @@ class SondeModule : Module("Radiosonde") {
         val d: SondeDecoder = when (type) {
             "DFM" -> DfmDecoder(sink)
             "M10" -> M10Decoder(sink)
+            "RS92" -> Rs92Decoder()
+            "Auto" -> AutoSondeDecoder(sink, Rs41Adapter(sink))
             else -> Rs41Adapter(sink)
         }
         dec = d
@@ -41,13 +44,13 @@ class SondeModule : Module("Radiosonde") {
     override fun onSelected(host: HostApi) { hostRef = host; tune(); host.postStatus("Radiosonde: find the sonde frequency with the Scanner on 400-406 MHz (peaks 10 kHz wide), then tune here.") }
     override fun onStart(host: HostApi) { hostRef = host; tune() }
     override fun onStop() { rx = null }
-    override fun onIq(buf: ByteArray, len: Int) { rx?.let { it.process(buf, len); level = it.rfDb.toFloat(); syncs = dec?.syncs ?: 0; rsInfo = dec?.let { if (it !is Rs41Adapter) it.note else if (it.rsCalibrated) "Reed-Solomon active, ${it.rsFixed} bytes repaired" else "Reed-Solomon waiting for a clean frame to calibrate" } ?: "" } }
+    override fun onIq(buf: ByteArray, len: Int) { rx?.let { it.process(buf, len); level = it.rfDb.toFloat(); syncs = dec?.syncs ?: 0; info = dec?.info ?: ""; rsInfo = dec?.let { if (it !is Rs41Adapter) it.note else if (it.rsCalibrated) "Reed-Solomon active, ${it.rsFixed} bytes repaired" else "Reed-Solomon waiting for a clean frame to calibrate" } ?: "" } }
 
     @Composable
     override fun Content(host: HostApi) {
         Text("$type radiosonde: ${track.size} positions, $syncs frame syncs", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (ty in listOf("RS41", "DFM", "M10")) FilterChip(type == ty, { type = ty; tune() }, { Text(ty) })
+            for (ty in listOf("Auto", "RS41", "DFM", "M10", "RS92")) FilterChip(type == ty, { type = ty; tune() }, { Text(ty) })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz (400-406)") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -58,9 +61,40 @@ class SondeModule : Module("Radiosonde") {
             Text("${it.serial.ifEmpty { "?" }}  frame ${it.frame}\n%.5f, %.5f   alt %.0f m   ground speed %.1f m/s   %d sats".format(it.lat, it.lon, it.altM, it.speedMs, it.sats),
                 style = MaterialTheme.typography.titleSmall)
         }
+        if (info.isNotEmpty()) Text(info, style = MaterialTheme.typography.titleSmall)
+        recovery(host)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         GeoPlot(track.takeLast(300).map { GeoPoint(it.lat, it.lon) })
         Text("$rsInfo. Reed-Solomon parameters self-calibrate on a clean frame; untested against a real sonde.",
             style = MaterialTheme.typography.bodySmall)
+    }
+
+    /** Ascent/descent rate, predicted landing and distance/bearing from the phone, from the recent track. */
+    private fun recovery(host: HostApi): String? {
+        val pts = track.takeLast(40)
+        if (pts.size < 6) return null
+        val a = pts[0]; val b = pts.last()
+        val dt = (b.time - a.time) / 1000.0
+        if (dt < 5) return null
+        val vz = (b.altM - a.altM) / dt
+        val dLat = (b.lat - a.lat) / dt; val dLon = (b.lon - a.lon) / dt
+        val sb = StringBuilder("Vertical %.1f m/s, altitude %.0f m".format(vz, b.altM))
+        var lat = b.lat; var lon = b.lon
+        if (vz < -2.0) {
+            val ground = 0.0
+            val t = (b.altM - ground) / -vz // crude constant-rate descent; real descent is faster at altitude
+            lat += dLat * t; lon += dLon * t
+            sb.append("\nEstimated landing %.4f, %.4f in about %.0f min (rough)".format(lat, lon, t / 60))
+        } else if (vz > 1.0) sb.append("\nAscending; landing estimate appears after burst")
+        host.location()?.let { (mLat, mLon) ->
+            val r = 6371000.0
+            val p1 = Math.toRadians(mLat); val p2 = Math.toRadians(lat)
+            val dl = Math.toRadians(lon - mLon)
+            val x = Math.sin(dl) * Math.cos(p2); val y = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl)
+            val brg = (Math.toDegrees(Math.atan2(x, y)) + 360) % 360
+            val dist = r * Math.acos((Math.sin(p1) * Math.sin(p2) + Math.cos(p1) * Math.cos(p2) * Math.cos(dl)).coerceIn(-1.0, 1.0))
+            sb.append("\nFrom you: %.1f km, bearing %.0f deg".format(dist / 1000, brg))
+        }
+        return sb.toString()
     }
 }
 

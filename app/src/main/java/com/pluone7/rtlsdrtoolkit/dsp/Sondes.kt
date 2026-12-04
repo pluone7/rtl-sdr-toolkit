@@ -6,6 +6,7 @@ interface SondeDecoder {
     val syncs: Int
     val frames: Int
     val note: String
+    val info: String get() = ""
 }
 
 /** Linear-interpolation resampler used to reach an integer number of samples per raw symbol. */
@@ -233,4 +234,90 @@ class M10Decoder(private val onFix: (SondeFix) -> Unit) : SondeDecoder {
         frames++
         onFix(SondeFix(sn, frame[0x62], lat, lon, alt, sp, frame[0x1E], System.currentTimeMillis()))
     }
+}
+
+/**
+ * Vaisala RS92 identifier. The RS92 does not transmit a position: it sends raw GPS pseudoranges, and a position needs
+ * external satellite ephemeris. So this decodes only what is in the frame: serial, frame number, GPS time of week,
+ * number of satellites tracked, with the CRC of the config block. Layout from rs1729/RS rs92mod.c (4800 baud
+ * Manchester, 8N1 LSB-first bytes, 240-byte frames, header 2A 2A 2A 2A 2A 10).
+ */
+class Rs92Decoder : SondeDecoder {
+    override var syncs = 0; private set
+    override var frames = 0; private set
+    override val note = "RS92: identification only (no position without GPS ephemeris)"
+    override var info = ""; private set
+    private val slicer = PhaseSlicer(5, false) { sym(it) }
+    private val head: IntArray
+    private var win = IntArray(120)
+    private var wn = 0
+    private var inv = false
+    private var collecting = false
+    private val raw = IntArray(4680)
+    private var n = 0
+    private val frame = IntArray(240)
+
+    init {
+        val bits = ArrayList<Int>()
+        for (b in intArrayOf(0x2A, 0x2A, 0x2A, 0x2A, 0x2A, 0x10)) {
+            bits += 0
+            for (k in 0 until 8) bits += (b shr k) and 1
+            bits += 1
+        }
+        val s = ArrayList<Int>()
+        for (b in bits) { if (b == 0) { s += 1; s += 0 } else { s += 0; s += 1 } } // 0 -> 10, 1 -> 01
+        head = s.toIntArray()
+    }
+
+    override fun push(x: Float) = slicer.push(x)
+
+    private fun sym(b: Int) {
+        if (!collecting) {
+            win[wn % 120] = b; wn++
+            if (wn < 120) return
+            var d = 0
+            for (k in 0 until 120) if (win[(wn + k) % 120] != head[k]) d++
+            if (d <= 12 || d >= 108) { inv = d >= 108; collecting = true; n = 0; syncs++ }
+            return
+        }
+        raw[n++] = if (inv) 1 - b else b
+        if (n == raw.size) { collecting = false; wn = 0; parse() }
+    }
+
+    private fun parse() {
+        for (i in 0 until 6) frame[i] = 0
+        // bits: second symbol of each pair; 10 bits per byte: start, 8 data (LSB first), stop
+        for (by in 0 until 234) {
+            var v = 0
+            for (k in 0 until 8) v = v or (raw[2 * (by * 10 + 1 + k) + 1] shl k)
+            frame[6 + by] = v
+        }
+        var crc = 0xFFFF
+        for (k in 0x08 until 0x28) {
+            crc = crc xor (frame[k] shl 8)
+            for (j in 0 until 8) crc = if (crc and 0x8000 != 0) ((crc shl 1) xor 0x1021) and 0xFFFF else (crc shl 1) and 0xFFFF
+        }
+        if (crc != (frame[0x28] or (frame[0x29] shl 8))) return
+        val id = (0 until 8).map { frame[0x0C + it] }
+        if (id.any { it < 0x20 || it > 0x7E }) return
+        val fn = frame[0x08] or (frame[0x09] shl 8)
+        val tow = (frame[0x48] or (frame[0x49] shl 8) or (frame[0x4A] shl 16) or (frame[0x4B] shl 24)) / 1000.0
+        // 12 PRN fields of 5 bits packed in 8 bytes at 0x4E
+        var prns = 0L
+        for (k in 0 until 8) prns = prns or (frame[0x4E + k].toLong() shl (8 * k))
+        var sats = 0
+        for (k in 0 until 12) if (((prns shr (5 * k)) and 0x1F) != 0L) sats++
+        frames++
+        info = "RS92 ${String(CharArray(8) { id[it].toChar() })}  frame $fn  GPS time of week %.0f s  %d satellites".format(tow, sats)
+    }
+}
+
+/** Runs several sonde decoders on the same audio so the type does not have to be chosen. */
+class AutoSondeDecoder(onFix: (SondeFix) -> Unit, rs41: SondeDecoder) : SondeDecoder {
+    val parts: List<SondeDecoder> = listOf(rs41, DfmDecoder(onFix), M10Decoder(onFix), Rs92Decoder())
+    override fun push(x: Float) { for (p in parts) p.push(x) }
+    override val syncs get() = parts.sumOf { it.syncs }
+    override val frames get() = parts.sumOf { it.frames }
+    override val note get() = "Auto: RS41 / DFM / M10 / RS92 tried in parallel"
+    override val info get() = parts.map { it.info }.firstOrNull { it.isNotEmpty() } ?: ""
 }
