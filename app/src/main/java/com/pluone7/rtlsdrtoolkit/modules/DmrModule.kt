@@ -37,6 +37,7 @@ class DmrModule : Module("DMR") {
     @Composable
     override fun Content(host: HostApi) {
         AutoLockRow(host, lock, "430-440") { l -> l.firstOrNull()?.let { freq = "%.4f".format(it) }; tune() }
+        FreqSlider(freq, 420.0, 450.0, 0.0125, { freq = it }, { tune() })
         Text("DMR bursts detected: $count", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz (12.5 kHz channel)") }, singleLine = true, modifier = Modifier.weight(1f))

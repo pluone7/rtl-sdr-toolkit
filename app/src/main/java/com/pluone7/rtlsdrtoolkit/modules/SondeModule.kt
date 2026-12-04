@@ -51,6 +51,7 @@ class SondeModule : Module("Radiosonde") {
     override fun Content(host: HostApi) {
         Text("$type radiosonde: ${track.size} positions, $syncs frame syncs", style = MaterialTheme.typography.titleMedium)
         AutoLockRow(host, lock, "400-406") { l -> l.firstOrNull()?.let { freq = "%.3f".format(it) }; tune() }
+        FreqSlider(freq, 400.0, 406.0, 0.005, { freq = "%.3f".format(it.toDouble()) }, { tune() })
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (ty in listOf("Auto", "RS41", "DFM", "M10", "RS92")) FilterChip(type == ty, { type = ty; tune() }, { Text(ty) })
         }

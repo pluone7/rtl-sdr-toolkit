@@ -93,3 +93,16 @@ fun AutoLockRow(host: HostApi, lock: AutoLock, defaultRange: String, count: Int 
     }
     if (lock.message.isNotEmpty()) Text(lock.message, style = MaterialTheme.typography.bodySmall)
 }
+
+/** Frequency slider: drag to change [mhz] (shown live), retunes when released. */
+@Composable
+fun FreqSlider(mhz: String, min: Double, max: Double, step: Double, onChange: (String) -> Unit, onDone: () -> Unit) {
+    val v = (mhz.toDoubleOrNull() ?: min).coerceIn(min, max)
+    Text("%.4f MHz   (%.3f - %.3f)".format(v, min, max), style = MaterialTheme.typography.bodySmall)
+    Slider(
+        value = v.toFloat(),
+        onValueChange = { x -> onChange("%.4f".format(Math.round(x / step) * step)) },
+        valueRange = min.toFloat()..max.toFloat(),
+        onValueChangeFinished = onDone,
+    )
+}

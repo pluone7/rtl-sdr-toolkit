@@ -116,6 +116,11 @@ class SatModule : Module("Sat/DAB") {
             }
             tune()
         }
+        when (mode) {
+            Mode.AX25 -> FreqSlider(freq, 144.0, 148.0, 0.0025, { freq = it }, { tune() })
+            Mode.LRPT -> FreqSlider(freq, 137.0, 138.0, 0.0025, { freq = it }, { tune() })
+            Mode.DAB -> FreqSlider(freq, 174.0, 240.0, 0.016, { freq = it }, { tune() })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz") }, singleLine = true, modifier = Modifier.weight(1f))
             Button(onClick = { tune() }) { Text("Tune") }

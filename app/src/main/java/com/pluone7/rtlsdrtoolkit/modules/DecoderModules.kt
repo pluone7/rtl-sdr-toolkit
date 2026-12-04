@@ -46,6 +46,7 @@ class AprsModule : Module("APRS") {
     @Composable
     override fun Content(host: HostApi) {
         AutoLockRow(host, lock, "144-146") { l -> l.firstOrNull()?.let { freq = "%.4f".format(it) }; tune() }
+        FreqSlider(freq, 144.0, 146.0, 0.0125, { freq = it }, { tune() })
         Text("APRS: $total packets decoded", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz") }, singleLine = true, modifier = Modifier.weight(1f))

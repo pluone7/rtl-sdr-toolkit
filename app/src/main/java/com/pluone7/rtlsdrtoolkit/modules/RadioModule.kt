@@ -80,6 +80,12 @@ class RadioModule : Module("Radio") {
                 FilterChip(mode == m, { mode = m; tune() }, { Text(m.label) })
         }
         AutoLockRow(host, lock, when (mode) { Demod.WFM -> "87.5-108"; Demod.AM -> "118-137"; else -> "144-148" }) { l -> l.firstOrNull()?.let { freqMhz = "%.4f".format(it); tune() } ?: tune() }
+        when (mode) {
+            Demod.WFM -> FreqSlider(freqMhz, 87.5, 108.0, 0.05, { freqMhz = it }, { tune() })
+            Demod.AM -> FreqSlider(freqMhz, 118.0, 137.0, 0.025, { freqMhz = it }, { tune() })
+            Demod.NFM -> FreqSlider(freqMhz, 136.0, 174.0, 0.0125, { freqMhz = it }, { tune() })
+            else -> FreqSlider(freqMhz, 144.0, 148.0, 0.001, { freqMhz = it }, { tune() })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { step(-1) }) { Text("-") }
             OutlinedTextField(freqMhz, { freqMhz = it }, label = { Text("MHz") }, singleLine = true, modifier = Modifier.weight(1f))
