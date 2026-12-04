@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import com.pluone7.rtlsdrtoolkit.dsp.ComplexFir
 import com.pluone7.rtlsdrtoolkit.dsp.FcchDetector
 import com.pluone7.rtlsdrtoolkit.dsp.Gsm
+import com.pluone7.rtlsdrtoolkit.dsp.Networks
 import com.pluone7.rtlsdrtoolkit.dsp.Taps
 import com.pluone7.rtlsdrtoolkit.dsp.Sweeper
 import com.pluone7.rtlsdrtoolkit.dsp.Util
@@ -166,10 +167,10 @@ class GsmModule : Module("GSM") {
             if (r.complete) {
                 val loc = hostRef?.location()
                 runCatching {
-                    File(hostRef!!.outDir, "gsm-identity.csv").appendText(String.format(Locale.US, "%d,%s,%s,%d,%.3f,%d,%d,%d,%d,%d\n",
-                        System.currentTimeMillis(), loc?.first ?: "", loc?.second ?: "", c.arfcn, c.mhz, r.mcc, r.mnc, r.lac, r.cellId, r.bsic))
+                    File(hostRef!!.outDir, "gsm-identity.csv").appendText(String.format(Locale.US, "%d,%s,%s,%d,%.3f,%d,%d,%d,%d,%d,\"%s\"\n",
+                        System.currentTimeMillis(), loc?.first ?: "", loc?.second ?: "", c.arfcn, c.mhz, r.mcc, r.mnc, r.lac, r.cellId, r.bsic, Networks.describe(r.mcc, r.mnc)))
                 }
-                alert("ARFCN ${c.arfcn}: MCC ${r.mcc} MNC ${r.mnc} LAC ${r.lac} CID ${r.cellId}")
+                alert("${Networks.describe(r.mcc, r.mnc)}: area ${r.lac}, cell ${r.cellId} (ARFCN ${c.arfcn})")
             }
             if (st == St.DECODING) {
                 val h = hostRef
@@ -221,15 +222,30 @@ class GsmModule : Module("GSM") {
         Text("Change band, then Stop and Start. Experimental: not yet tested on real hardware.", style = MaterialTheme.typography.bodySmall)
         if (ids.isNotEmpty()) {
             Text("Cell identity", style = MaterialTheme.typography.titleSmall)
-            for ((a, r) in ids.entries.sortedBy { it.key }) Text(
-                if (r.complete) "ARFCN $a  MCC ${r.mcc}  MNC ${r.mnc}  LAC ${r.lac}  Cell ID ${r.cellId}  BSIC ${r.bsic / 8}${r.bsic % 8}"
-                else if (r.mcc >= 0) "ARFCN $a  MCC ${r.mcc}  MNC ${r.mnc}  LAC ${r.lac}  (Cell ID not heard yet)  BSIC ${r.bsic / 8}${r.bsic % 8}"
-                else "ARFCN $a  ${r.error ?: "no result"}", style = MaterialTheme.typography.bodySmall)
+            val floor = if (sweepPlot.isNotEmpty()) Util.median(sweepPlot) else -100f
+            for ((a, r) in ids.entries.sortedBy { it.key }) {
+                val ch = Networks.arfcn(a)
+                val cell = results.firstOrNull { it.arfcn == a }
+                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Column(Modifier.padding(10.dp)) {
+                        if (r.mcc >= 0) {
+                            Text(Networks.describe(r.mcc, r.mnc), style = MaterialTheme.typography.titleSmall)
+                            Text(if (r.complete) "Cell ID ${r.cellId}   Location area ${r.lac}   Global ID ${r.mcc}-${"%02d".format(r.mnc)}-${r.lac}-${r.cellId}" else "Location area ${r.lac}   (Cell ID not heard yet)", style = MaterialTheme.typography.bodySmall)
+                        } else Text("ARFCN $a: ${r.error ?: "no result"}", style = MaterialTheme.typography.titleSmall)
+                        ch?.let { Text("${it.first} channel $a: tower transmits %.1f MHz, phones transmit %.1f MHz".format(it.second, it.third), style = MaterialTheme.typography.bodySmall) }
+                        val extra = ArrayList<String>()
+                        if (r.bsic >= 0) extra += "network colour ${r.bsic / 8}, base colour ${r.bsic % 8}"
+                        cell?.let { extra += "signal ${Networks.quality(it.db - floor)} (%.0f dB over noise)".format(it.db - floor) }
+                        if (r.offsetHz != 0.0) extra += "dongle error %.1f ppm".format(-r.offsetHz / ((ch?.second ?: 940.0) * 1e6) * 1e6)
+                        if (extra.isNotEmpty()) Text(extra.joinToString("  |  "), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
         if (sweepPlot.isNotEmpty()) LinePlot(sweepPlot, Util.median(sweepPlot) - 10f, Util.median(sweepPlot) + 50f, 120)
         Text("Carriers with signal", style = MaterialTheme.typography.titleSmall)
         for (c in results.take(20)) Text(
-            "ARFCN ${c.arfcn}  %.1f MHz  %.1f dB  %s".format(c.mhz, c.db, if (c.hits >= 2) "BCCH confirmed (${c.hits} FCCH, offset %.1f kHz)".format(c.offsetKhz) else "no FCCH (traffic or other)"),
+            "${Networks.arfcn(c.arfcn)?.first ?: ""} ch ${c.arfcn}  %.1f MHz  %.1f dB  %s".format(c.mhz, c.db, if (c.hits >= 2) "BCCH confirmed (${c.hits} FCCH, offset %.1f kHz)".format(c.offsetKhz) else "no FCCH (traffic or other)"),
             style = MaterialTheme.typography.bodySmall)
         Text("Cell database: $dbSize broadcast carriers seen this session (log: gsm-cells.csv)", style = MaterialTheme.typography.bodySmall)
         for ((a, t) in known.entries.sortedByDescending { it.value.third }.take(12)) Text("  ARFCN $a  best ${"%.1f".format(t.third)} dB", style = MaterialTheme.typography.bodySmall)
