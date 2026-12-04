@@ -26,6 +26,7 @@ class SatModule : Module("Sat/DAB") {
     private var dabInfo by mutableStateOf("No data yet")
     @Volatile private var rx: Receiver? = null
     private var hostRef: HostApi? = null
+    private val lock = AutoLock()
 
     // DAB null-symbol detector (2.048 Msps, 256-sample blocks = 0.125 ms)
     private val blk = 256
@@ -59,6 +60,7 @@ class SatModule : Module("Sat/DAB") {
     override fun onStop() { rx = null }
 
     override fun onIq(buf: ByteArray, len: Int) {
+        if (lock.active) { lock.feed(buf, len); return }
         when (mode) {
             Mode.AX25 -> rx?.let { it.process(buf, len); level = it.rfDb.toFloat() }
             Mode.LRPT -> {
@@ -107,6 +109,12 @@ class SatModule : Module("Sat/DAB") {
             FilterChip(mode == Mode.AX25, { mode = Mode.AX25; freq = "145.825"; tune() }, { Text("Amateur sat AX.25") })
             FilterChip(mode == Mode.LRPT, { mode = Mode.LRPT; freq = "137.900"; tune() }, { Text("Meteor LRPT") })
             FilterChip(mode == Mode.DAB, { mode = Mode.DAB; freq = "174.928"; tune() }, { Text("DAB check") })
+        }
+        AutoLockRow(host, lock, when (mode) { Mode.AX25 -> "145.6-146.0"; Mode.LRPT -> "137-138"; Mode.DAB -> "174-240" }) { l ->
+            l.firstOrNull()?.let { mhz ->
+                freq = if (mode == Mode.DAB) ScannerModule.DAB.minByOrNull { Math.abs(it.second - mhz) }!!.second.toString() else "%.4f".format(mhz)
+            }
+            tune()
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz") }, singleLine = true, modifier = Modifier.weight(1f))

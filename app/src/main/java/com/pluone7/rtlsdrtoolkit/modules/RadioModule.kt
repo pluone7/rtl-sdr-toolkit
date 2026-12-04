@@ -27,6 +27,7 @@ class RadioModule : Module("Radio") {
     private var audio: AudioOut? = null
     private var cw: CwDecoder? = null
     private var hostRef: HostApi? = null
+    private val lock = AutoLock()
 
     private val presets = listOf(
         Triple("FM 100", 100.0, Demod.WFM), Triple("Air 121.5", 121.5, Demod.AM), Triple("Air 123.45", 123.45, Demod.AM),
@@ -56,7 +57,7 @@ class RadioModule : Module("Radio") {
 
     private fun squelchDb() = if (squelch <= -69f) -200.0 else squelch.toDouble()
 
-    override fun onIq(buf: ByteArray, len: Int) { receiver?.process(buf, len) }
+    override fun onIq(buf: ByteArray, len: Int) { if (lock.active) { lock.feed(buf, len); return }; receiver?.process(buf, len) }
     override fun onFrame(db: FloatArray) {
         val now = System.currentTimeMillis()
         if (now - lastUi > 250) { lastUi = now; receiver?.let { level = it.rfDb.toFloat() } }
@@ -78,6 +79,7 @@ class RadioModule : Module("Radio") {
             for (m in listOf(Demod.WFM, Demod.NFM, Demod.AM, Demod.USB, Demod.LSB, Demod.CW))
                 FilterChip(mode == m, { mode = m; tune() }, { Text(m.label) })
         }
+        AutoLockRow(host, lock, when (mode) { Demod.WFM -> "87.5-108"; Demod.AM -> "118-137"; else -> "144-148" }) { l -> l.firstOrNull()?.let { freqMhz = "%.4f".format(it); tune() } ?: tune() }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { step(-1) }) { Text("-") }
             OutlinedTextField(freqMhz, { freqMhz = it }, label = { Text("MHz") }, singleLine = true, modifier = Modifier.weight(1f))

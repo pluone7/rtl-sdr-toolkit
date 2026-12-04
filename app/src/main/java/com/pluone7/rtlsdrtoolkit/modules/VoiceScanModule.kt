@@ -49,6 +49,7 @@ class VoiceScanModule : Module("Voice scan") {
     @Volatile private var receiver: Receiver? = null
     private var audio: AudioOut? = null
     private var hostRef: HostApi? = null
+    private val lock = AutoLock()
 
     private fun parse(): List<Ch> = listText.lines().mapNotNull { l ->
         val s = l.trim(); if (s.isEmpty()) return@mapNotNull null
@@ -89,6 +90,7 @@ class VoiceScanModule : Module("Voice scan") {
     }
 
     override fun onIq(buf: ByteArray, len: Int) {
+        if (lock.active) { lock.feed(buf, len); return }
         val r = receiver ?: return
         r.process(buf, len)
         val db = r.rfDb.toFloat()
@@ -129,6 +131,10 @@ class VoiceScanModule : Module("Voice scan") {
         Text("Unencrypted analogue FM/AM voice only. Encrypted or digital systems are not decoded. Check the rules for monitoring non-broadcast services where you live (in some countries, including parts of India, listening to police or other official services is restricted).", style = MaterialTheme.typography.bodySmall)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (k in listOf("PMR446", "Marine VHF", "Air (AM)", "Ham 2m/70cm")) FilterChip(false, { presetList(k) }, { Text(k) })
+        }
+        AutoLockRow(host, lock, "430-440", 12) { l ->
+            if (l.isNotEmpty()) { listText = l.sorted().joinToString("\n") { "%.5f".format(it) }; chans = parse(); idx = 0 }
+            goto(0)
         }
         OutlinedTextField(listText, { listText = it }, label = { Text("Channels (MHz per line, 'a' suffix = AM). Stop and Start to apply.") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp))
         Text("Stop threshold ${"%.0f".format(threshold)} dBFS (raise it if the scanner stops on noise)")

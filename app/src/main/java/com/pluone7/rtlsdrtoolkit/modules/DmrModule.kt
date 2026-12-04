@@ -17,6 +17,7 @@ class DmrModule : Module("DMR") {
     private var level by mutableFloatStateOf(-100f)
     @Volatile private var rx: Receiver? = null
     private var hostRef: HostApi? = null
+    private val lock = AutoLock()
 
     private fun tune() {
         val h = hostRef ?: return
@@ -31,10 +32,11 @@ class DmrModule : Module("DMR") {
     override fun onSelected(host: HostApi) { hostRef = host; tune(); host.postStatus("DMR: detection only. Voice is encoded with a proprietary vocoder and is not decoded.") }
     override fun onStart(host: HostApi) { hostRef = host; tune() }
     override fun onStop() { rx = null }
-    override fun onIq(buf: ByteArray, len: Int) { rx?.let { it.process(buf, len); level = it.rfDb.toFloat() } }
+    override fun onIq(buf: ByteArray, len: Int) { if (lock.active) { lock.feed(buf, len); return }; rx?.let { it.process(buf, len); level = it.rfDb.toFloat() } }
 
     @Composable
     override fun Content(host: HostApi) {
+        AutoLockRow(host, lock, "430-440") { l -> l.firstOrNull()?.let { freq = "%.4f".format(it) }; tune() }
         Text("DMR bursts detected: $count", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(freq, { freq = it }, label = { Text("MHz (12.5 kHz channel)") }, singleLine = true, modifier = Modifier.weight(1f))
