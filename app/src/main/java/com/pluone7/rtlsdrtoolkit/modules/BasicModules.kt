@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pluone7.rtlsdrtoolkit.adsb.AdsbDecoder
 import com.pluone7.rtlsdrtoolkit.adsb.Aircraft
+import com.pluone7.rtlsdrtoolkit.ui.*
 import com.pluone7.rtlsdrtoolkit.ui.GeoPlot
 import com.pluone7.rtlsdrtoolkit.ui.GeoPoint
 import java.io.File
@@ -28,6 +29,10 @@ class AdsbModule : Module("ADS-B") {
     private var msgs by mutableLongStateOf(0L)
     private var selfTest by mutableStateOf("")
     private var lastUi = 0L
+    private var zoom by mutableIntStateOf(9)
+    private var autoFit by mutableStateOf(true)
+    private var follow by mutableStateOf(true)
+    private val trails = HashMap<Int, ArrayList<Pair<Double, Double>>>()
 
     override fun onSelected(host: HostApi) {
         host.postStatus("ADS-B: 1090 MHz at 2 Msps. Dipole vertical, arms about 6.9 cm, line of sight to the sky.")
@@ -35,7 +40,7 @@ class AdsbModule : Module("ADS-B") {
     override fun onIq(buf: ByteArray, len: Int) { decoder.process(buf, len) }
     override fun onFrame(db: FloatArray) {
         val now = System.currentTimeMillis()
-        if (now - lastUi > 500) { lastUi = now; decoder.prune(); list = decoder.snapshot(); msgs = decoder.messageCount }
+        if (now - lastUi > 500) { lastUi = now; decoder.prune(); list = decoder.snapshot(); for (a in list) if (a.lat != null) { val tr = trails.getOrPut(a.icao) { ArrayList() }; val p = a.lat!! to a.lon!!; if (tr.isEmpty() || tr.last() != p) { tr += p; if (tr.size > 40) tr.removeAt(0) } }; msgs = decoder.messageCount }
     }
 
     @Composable
@@ -54,7 +59,22 @@ class AdsbModule : Module("ADS-B") {
             }, enabled = list.isNotEmpty()) { Text("Export CSV") }
         }
         if (selfTest.isNotEmpty()) Text(selfTest, style = MaterialTheme.typography.bodySmall)
-        GeoPlot(list.filter { it.lat != null }.map { GeoPoint(it.lat!!, it.lon!!, 0f, it.headingDeg) })
+        Tiles.dir = host.outDir.parentFile
+        val located = list.filter { it.lat != null }
+        val me = host.location()
+        val pts = located.map { it.lat!! to it.lon!! } + listOfNotNull(me)
+        if (autoFit) zoom = fitZoom(pts)
+        val clat = if (pts.isEmpty()) me?.first ?: 20.0 else (pts.minOf { it.first } + pts.maxOf { it.first }) / 2
+        val clon = if (pts.isEmpty()) me?.second ?: 78.0 else (pts.minOf { it.second } + pts.maxOf { it.second }) / 2
+        TileMap(clat, clon, zoom, located.map { a -> MapMarker(a.lat!!, a.lon!!, a.headingDeg, (a.callsign.ifEmpty { a.icaoHex }) + (a.altitudeFt?.let { " ${it / 100}" } ?: ""), trails[a.icao] ?: emptyList()) }, me)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = { autoFit = false; zoom = (zoom - 1).coerceAtLeast(2) }) { Text("Zoom -") }
+            OutlinedButton(onClick = { autoFit = false; zoom = (zoom + 1).coerceAtMost(15) }) { Text("Zoom +") }
+            OutlinedButton(onClick = { autoFit = true }) { Text("Fit all") }
+            OutlinedButton(onClick = { host.requestLocationPermission() }) { Text("My position") }
+        }
+        if (Tiles.failed) Text("Map tiles need internet. Showing aircraft on a plain grid; positions are still correct.", style = MaterialTheme.typography.bodySmall)
+        Text("Map: red arrows are aircraft (label = callsign and flight level), blue dot is you. Map tiles © OpenStreetMap contributors.", style = MaterialTheme.typography.bodySmall)
         for (a in list) {
             val pos = if (a.lat != null) "%.3f, %.3f".format(a.lat, a.lon) else "no position yet"
             Text(
